@@ -8,11 +8,21 @@ export PATH="/usr/bin:${PATH}"
 WINE_TAG="${1:-wine-11.23}"
 FEX_TAG="${2:-FEX-2612.1}"
 LLVM_TAG="${3:-20261202}"
+TARGET_PROFILE="${4:-neoverse-n1}"
 WINE_VERSION="${WINE_TAG#wine-}"
 FEX_VERSION="${FEX_TAG#FEX-}"
 WORK="${RUNNER_TEMP:-/tmp}/wine-fex-build"
 PKG="$WORK/pkg"
-ARCHIVE="wine-${WINE_VERSION}-fex-${FEX_VERSION}-arm64ec.tar.xz"
+ARCHIVE_SUFFIX="arm64ec"
+FEX_TUNE_CPU="neoverse-n1"
+WINE_HOST_FLAGS=()
+if [[ "$TARGET_PROFILE" == "armv8.0" ]]; then
+  ARCHIVE_SUFFIX="armv8.0"
+  FEX_TUNE_CPU="none"
+  # ARMv8.0-A baseline (no LSE atomics, no SVE) for older phones such as Snapdragon 665
+  WINE_HOST_FLAGS=(-march=armv8-a+crc)
+fi
+ARCHIVE="wine-${WINE_VERSION}-fex-${FEX_VERSION}-${ARCHIVE_SUFFIX}.tar.xz"
 
 sudo -n apt-get update
 sudo -n apt-get install -y --no-install-recommends \
@@ -66,7 +76,7 @@ CC=clang CXX=clang++ cmake -S "FEX-${FEX_TAG}" -B "$WORK/fex-build" -G Ninja \
   -DENABLE_ASSERTIONS=False \
   -DBUILD_FEXCONFIG=OFF \
   -DPython_EXECUTABLE=/usr/bin/python3 \
-  -DTUNE_CPU=neoverse-n1 \
+  -DTUNE_CPU="$FEX_TUNE_CPU" \
   -DTUNE_ARCH=generic \
   -DOVERRIDE_VERSION="$FEX_TAG"
 cmake --build "$WORK/fex-build" --parallel 4
@@ -75,6 +85,10 @@ DESTDIR="$PKG" cmake --install "$WORK/fex-build"
 # LLVM-MinGW を使って Wine ARM64EC をビルド
 export PATH="$WORK/src/llvm-mingw-${LLVM_TAG}-ucrt-ubuntu-22.04-aarch64/bin:$PATH"
 cd "$WORK/src/${WINE_TAG}"
+if (( ${#WINE_HOST_FLAGS[@]} )); then
+  export CFLAGS="${WINE_HOST_FLAGS[*]}"
+  export CXXFLAGS="${WINE_HOST_FLAGS[*]}"
+fi
 ./configure --prefix=/opt/wine-arm64ec --enable-archs=i386,x86_64,aarch64,arm64ec
 grep -q '^PE_ARCHS =  i386 x86_64 aarch64 arm64ec$' config.status
 make -j4
@@ -176,7 +190,8 @@ install -d "$PKG/opt/wine-arm64ec/share/wine-arm64ec-builds"
   echo "llvm_mingw=$LLVM_TAG"
   echo "architecture=aarch64"
   echo "wine_archs=i386,x86_64,aarch64,arm64ec"
-  echo "fex_tune_cpu=neoverse-n1"
+  echo "target_profile=$TARGET_PROFILE"
+  echo "fex_tune_cpu=$FEX_TUNE_CPU"
   echo "fex_tune_arch=generic"
 } > "$PKG/opt/wine-arm64ec/share/wine-arm64ec-builds/BUILD_INFO"
 

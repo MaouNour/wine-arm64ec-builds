@@ -1,0 +1,70 @@
+name: build-wine-fex-armv8.0
+
+on:
+  workflow_dispatch:
+    inputs:
+      wine_tag:
+        description: "Wine source tag"
+        required: true
+        type: string
+        default: "wine-11.23"
+      fex_tag:
+        description: "FEX release tag"
+        required: true
+        type: string
+        default: "FEX-2612.1"
+      llvm_mingw_tag:
+        description: "LLVM-MinGW release tag"
+        required: true
+        type: string
+        default: "20261202"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wine-fex-armv8.0
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 360
+    env:
+      WINE_TAG: ${{ inputs.wine_tag }}
+      FEX_TAG: ${{ inputs.fex_tag }}
+      LLVM_TAG: ${{ inputs.llvm_mingw_tag }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Build Wine ARM64EC + FEX for ARMv8.0-A (no LSE/SVE)
+        run: bash scripts/build-wine-fex.sh "$WINE_TAG" "$FEX_TAG" "$LLVM_TAG" armv8.0
+
+      - name: Publish release and artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WINE_VERSION="${WINE_TAG#wine-}"
+          FEX_VERSION="${FEX_TAG#FEX-}"
+          RELEASE_TAG="wine-${WINE_VERSION}-fex-${FEX_VERSION}-armv8.0"
+          ARCHIVE="${RELEASE_TAG}.tar.xz"
+          test -f "$ARCHIVE"
+          test -f "$ARCHIVE.sha256"
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ARCHIVE" "$ARCHIVE.sha256" --clobber \
+              --repo "${{ github.repository }}"
+          else
+            gh release create "$RELEASE_TAG" "$ARCHIVE" "$ARCHIVE.sha256" \
+              --repo "${{ github.repository }}" \
+              --title "$RELEASE_TAG (ARM64EC, ARMv8.0-A)" \
+              --notes "Wine ARM64EC + FEX built with ARMv8.0-A baseline (-march=armv8-a+crc, TUNE_CPU=none) for ARMv8.0 devices such as Snapdragon 665."
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: "${{ env.WINE_TAG }}-${{ env.FEX_TAG }}-armv8.0"
+          path: |
+            *.tar.xz
+            *.tar.xz.sha256
+          retention-days: 30
